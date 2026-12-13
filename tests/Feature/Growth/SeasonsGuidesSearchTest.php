@@ -84,6 +84,8 @@ class SeasonsGuidesSearchTest extends TestCase
 
     public function test_admin_manages_seasons_and_owners_get_one_reminder(): void
     {
+        // A day far from the seasons the migration seeds (National Day on 18 December), so only the one made here is due.
+        $this->travelTo(CarbonImmutable::parse('2026-06-01 09:00', 'Asia/Qatar'));
         Notification::fake();
         $admin = $this->makeUser(Permissions::ADMIN);
         $this->actingAs($admin)->get('/en/admin/seasons')->assertOk()->assertSee('Ramadan 2027');

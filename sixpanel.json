@@ -3,10 +3,10 @@
     "kind": "php",
     "root": "public",
     "hooks": {
-        "afterBuild": "npm ci --no-audit --no-fund && npm run build"
+        "afterBuild": "npm ci --no-audit --no-fund && npm run build && php artisan storage:link"
     },
     "php": {
-        "extensions": ["pdo_pgsql", "pgsql", "intl", "gd", "zip"],
+        "extensions": ["pdo_pgsql", "pgsql"],
         "settings": {
             "memory_limit": "512M",
             "max_execution_time": 60,
@@ -16,9 +16,7 @@
     "env": {
         "required": [
             "APP_KEY",
-            "DB_HOST",
             "DB_PASSWORD",
-            "SUPABASE_SERVICE_ROLE_KEY",
             "GOOGLE_MAPS_API_KEY",
             "ANTHROPIC_API_KEY",
             "CRON_SECRET"
@@ -33,22 +31,21 @@
             "APP_FALLBACK_LOCALE": "en",
             "APP_SUPPORTED_LOCALES": "ar,en",
             "LOG_CHANNEL": "stack",
-            "LOG_STACK": "single",
+            "LOG_STACK": "daily",
             "LOG_LEVEL": "warning",
             "DB_CONNECTION": "pgsql",
+            "DB_HOST": "127.0.0.1",
             "DB_PORT": "5432",
-            "DB_DATABASE": "postgres",
-            "DB_USERNAME": "postgres.dbgzxsffvmdoxuytfqkz",
-            "DB_SSLMODE": "require",
+            "DB_DATABASE": "site_daleelqatar",
+            "DB_USERNAME": "site_daleelqatar",
+            "DB_SSLMODE": "disable",
             "DB_SEARCH_PATH": "daleel,extensions,public",
             "QUEUE_CONNECTION": "sync",
             "SESSION_DRIVER": "database",
             "SESSION_SECURE_COOKIE": "true",
             "CACHE_STORE": "database",
-            "SUPABASE_URL": "https://dbgzxsffvmdoxuytfqkz.supabase.co",
-            "MEDIA_DISK": "supabase",
-            "PRIVATE_MEDIA_DISK": "supabase_private",
-            "IMPORTS_DISK": "supabase_imports"
+            "MEDIA_DISK": "public",
+            "IMPORTS_DISK": "local"
         }
     },
     "cron": [
