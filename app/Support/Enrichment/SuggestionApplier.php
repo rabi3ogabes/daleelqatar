@@ -48,10 +48,73 @@ final class SuggestionApplier
         foreach ($approved as $field => $edited) {
             $values[$field] = $this->clean($field, $edited ?? $suggestion->fields[$field]['value'], $suggestion->business_id);
         }
-        // A logo from another website is downloaded and checked before anything is saved.
-        $logo = isset($values['logo']) ? $this->logo($values['logo']) : null;
 
-        $suggestion = DB::transaction(function () use ($suggestion, $values, $by) {
+        return $this->persist($suggestion, $values, $by, keepRest: false);
+    }
+
+    /**
+     * Approves some fields of a suggestion and keeps the others waiting for review (bulk review).
+     * Each field is checked on its own: one that fails is reported, the valid ones are still applied.
+     *
+     * @param  array<string, mixed>  $approved  field => edited value (null = keep the suggested value)
+     * @return array{applied: list<string>, failed: array<string, string>}
+     */
+    public function applySome(BusinessSuggestion $suggestion, array $approved, User $by): array
+    {
+        abort_unless($suggestion->isPending(), 409);
+        $values = [];
+        $failed = [];
+        foreach (array_intersect_key($approved, $suggestion->fields) as $field => $edited) {
+            try {
+                $values[$field] = $this->clean($field, $edited ?? $suggestion->fields[$field]['value'], $suggestion->business_id);
+                if ($field === 'logo') {
+                    $values['logo'] = $this->logo($values['logo']);
+                }
+            } catch (ValidationException $e) {
+                $failed[$field] = (string) (collect($e->errors())->flatten()->first() ?? __('enrichment.errors.invalid', ['field' => __('enrichment.fields.'.$field)]));
+            }
+        }
+        if ($values !== []) {
+            $this->persist($suggestion, $values, $by, keepRest: true);
+        }
+
+        return ['applied' => array_keys($values), 'failed' => $failed];
+    }
+
+    /** Declines some fields of a suggestion; it is closed once nothing is left in it. */
+    public function rejectSome(BusinessSuggestion $suggestion, array $fields, User $by): void
+    {
+        abort_unless($suggestion->isPending(), 409);
+        $fields = array_values(array_intersect($fields, array_keys($suggestion->fields)));
+        if ($fields === []) {
+            return;
+        }
+        $left = array_diff_key($suggestion->fields, array_flip($fields));
+        $notes = (array) $suggestion->notes;
+        $notes['rejected_fields'] = array_values(array_unique([...(array) ($notes['rejected_fields'] ?? []), ...$fields]));
+        $suggestion->forceFill(['fields' => $left, 'notes' => $notes] + ($left === [] ? [
+            'status' => $suggestion->applied_fields ? 'partial' : 'rejected',
+            'reviewed_by' => $by->id,
+            'reviewed_at' => now(),
+        ] : []))->save();
+        $this->audit->log('enrichment.rejected', $suggestion->business, [], [], ['suggestion_id' => $suggestion->id, 'fields' => $fields]);
+    }
+
+    /**
+     * Writes cleaned values to the listing. keepRest: the fields not written stay in the suggestion,
+     * still waiting (bulk review); otherwise the suggestion is closed with what was approved.
+     *
+     * @param  array<string, mixed>  $values  field => cleaned value
+     */
+    private function persist(BusinessSuggestion $suggestion, array $values, User $by, bool $keepRest): BusinessSuggestion
+    {
+        // A logo from another website is downloaded and checked before anything is saved.
+        $logo = isset($values['logo']) ? (is_array($values['logo']) ? $values['logo'] : $this->logo($values['logo'])) : null;
+        if ($logo !== null) {
+            $values['logo'] = $logo['url'];
+        }
+
+        $suggestion = DB::transaction(function () use ($suggestion, $values, $by, $keepRest) {
             /** @var Business $business */
             $business = Business::query()->lockForUpdate()->findOrFail($suggestion->business_id);
             $original = $business->getAttributes();
@@ -81,17 +144,29 @@ final class SuggestionApplier
                 $this->manager->syncSocial($business, $values['social']);
             }
 
-            $suggestion->forceFill([
-                'status' => count($values) === count($suggestion->fields) ? 'applied' : 'partial',
-                'applied_fields' => $values,
-                'reviewed_by' => $by->id,
-                'reviewed_at' => now(),
-            ])->save();
+            $sources = array_values(array_unique(array_map(fn ($f) => $suggestion->fields[$f]['source'] ?? null, array_keys($values))));
+            if ($keepRest) {
+                // The fields not chosen this time stay waiting for review in the same suggestion.
+                $left = array_diff_key($suggestion->fields, $values);
+                $rejectedBefore = ! empty(((array) $suggestion->notes)['rejected_fields']);
+                $suggestion->forceFill(['fields' => $left, 'applied_fields' => array_merge((array) $suggestion->applied_fields, $values)] + ($left === [] ? [
+                    'status' => $rejectedBefore ? 'partial' : 'applied',
+                    'reviewed_by' => $by->id,
+                    'reviewed_at' => now(),
+                ] : []))->save();
+            } else {
+                $suggestion->forceFill([
+                    'status' => count($values) === count($suggestion->fields) ? 'applied' : 'partial',
+                    'applied_fields' => $values,
+                    'reviewed_by' => $by->id,
+                    'reviewed_at' => now(),
+                ])->save();
+            }
 
             $this->audit->logChanges('enrichment.applied', $business, $original, [
                 'suggestion_id' => $suggestion->id,
                 'fields' => array_keys($values),
-                'sources' => array_values(array_unique(array_map(fn ($f) => $suggestion->fields[$f]['source'] ?? null, array_keys($values)))),
+                'sources' => $sources,
             ]) ?? $this->audit->log('enrichment.applied', $business, [], [], ['suggestion_id' => $suggestion->id, 'fields' => array_keys($values)]);
 
             if (isset($values['location'])) {

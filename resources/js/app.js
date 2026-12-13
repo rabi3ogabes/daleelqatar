@@ -1733,4 +1733,264 @@ Alpine.data('placeFinder', (cfg) => {
     };
 });
 
+/* Bulk review of waiting suggestions -------------------------------------------- */
+const CONFIDENCE_LEVEL = { high: 3, medium: 2, low: 1 };
+
+Alpine.data('suggestionReview', (cfg) => ({
+    cfg,
+    selected: {},
+    allMatching: false,
+    excluded: {},
+    kindsOff: {},
+    confidence: 'high',
+    picks: {},
+    edits: {},
+    errors: {},
+    done: {},
+    editing: null,
+    busy: false,
+    stopping: false,
+    action: 'approve',
+    progress: { processed: 0, total: 0 },
+    summary: null,
+    lastIndex: null,
+    t(key) {
+        return this.cfg.i18n[key] ?? key;
+    },
+    get openRows() {
+        return this.cfg.rows.filter((r) => !this.done[r.id]);
+    },
+    get pageAll() {
+        const open = this.openRows;
+        return open.length > 0 && open.every((r) => this.isSelected(r.id));
+    },
+    get pageSome() {
+        return this.openRows.some((r) => this.isSelected(r.id));
+    },
+    get count() {
+        if (this.allMatching) return Math.max(0, this.cfg.total - Object.keys(this.excluded).length - Object.keys(this.done).length);
+        return Object.keys(this.selected).length;
+    },
+    /** Fields that the next action takes on this page (the selected rows' ticked fields). */
+    get fieldCount() {
+        return this.cfg.rows.filter((r) => this.isSelected(r.id)).reduce((n, r) => n + r.fields.filter((f) => this.ticked(r, f)).length, 0);
+    },
+    /** Selected rows on this page that approval skips (owner-managed or closed): rejecting them still works. */
+    get blockedCount() {
+        return this.cfg.rows.filter((r) => r.blocked && this.isSelected(r.id)).length;
+    },
+    get percent() {
+        return this.progress.total ? Math.min(100, Math.round((this.progress.processed / this.progress.total) * 100)) : 0;
+    },
+    kindOn(key) {
+        return !this.kindsOff[key];
+    },
+    toggleKind(key) {
+        if (this.kindsOff[key]) delete this.kindsOff[key];
+        else this.kindsOff[key] = true;
+        // A kind switched off or on resets that kind's ticks to the rule.
+        Object.values(this.picks).forEach((p) => delete p[key]);
+    },
+    retick() {
+        this.picks = {};
+    },
+    /** Ticked by default: its kind is on and its confidence reaches the chosen level (never "low"). */
+    byRule(f) {
+        const min = this.confidence === 'medium' ? 2 : 3;
+        return this.kindOn(f.key) && (CONFIDENCE_LEVEL[f.conf] || 1) >= min;
+    },
+    ticked(row, f) {
+        const p = this.picks[row.id];
+        return p && p[f.key] !== undefined ? p[f.key] : this.byRule(f);
+    },
+    toggleField(row, f) {
+        if (!this.picks[row.id]) this.picks[row.id] = {};
+        const on = !this.ticked(row, f);
+        this.picks[row.id][f.key] = on;
+        // Ticking a field means the row is meant: select it.
+        if (on && !this.isSelected(row.id)) this.setSelected(row.id, true);
+        this.summary = null;
+    },
+    isSelected(id) {
+        if (this.done[id]) return false;
+        return this.allMatching ? !this.excluded[id] : !!this.selected[id];
+    },
+    setSelected(id, on) {
+        if (this.allMatching) {
+            if (on) delete this.excluded[id];
+            else this.excluded[id] = true;
+        } else if (on) this.selected[id] = true;
+        else delete this.selected[id];
+    },
+    toggle(id, index, event) {
+        const on = !this.isSelected(id);
+        // Shift-click selects (or clears) every row between the last click and this one.
+        if (event.shiftKey && this.lastIndex !== null) {
+            const [from, to] = [Math.min(this.lastIndex, index), Math.max(this.lastIndex, index)];
+            this.cfg.rows.slice(from, to + 1).forEach((r) => !this.done[r.id] && this.setSelected(r.id, on));
+        } else {
+            this.setSelected(id, on);
+        }
+        this.lastIndex = index;
+        this.summary = null;
+    },
+    togglePage(on) {
+        this.openRows.forEach((r) => this.setSelected(r.id, on));
+        if (!on && this.allMatching) this.clear();
+        this.summary = null;
+    },
+    selectAllMatching() {
+        this.allMatching = true;
+        this.excluded = {};
+        this.selected = {};
+    },
+    clear() {
+        this.allMatching = false;
+        this.selected = {};
+        this.excluded = {};
+        this.lastIndex = null;
+        this.editing = null;
+    },
+    value(row, f) {
+        const e = this.edits[row.id];
+        return e && e[f.key] !== undefined ? e[f.key] : f.text;
+    },
+    isEdited(row, f) {
+        const e = this.edits[row.id];
+        return !!(e && e[f.key] !== undefined);
+    },
+    startEdit(row, f) {
+        if (!f.editable || this.busy) return;
+        this.editing = `${row.id}:${f.key}`;
+    },
+    saveEdit(row, f, raw) {
+        if (this.editing !== `${row.id}:${f.key}`) return;
+        this.editing = null;
+        const v = (raw || '').trim();
+        if (!this.edits[row.id]) this.edits[row.id] = {};
+        if (v === '' || v === (f.full ?? f.text)) delete this.edits[row.id][f.key];
+        else {
+            this.edits[row.id][f.key] = v;
+            // An edited field is meant to be approved.
+            if (!this.picks[row.id]) this.picks[row.id] = {};
+            this.picks[row.id][f.key] = true;
+            if (!this.isSelected(row.id)) this.setSelected(row.id, true);
+        }
+        delete this.errors[row.id];
+    },
+    rowClass(row) {
+        if (this.done[row.id]) return 'opacity-50';
+        if (this.errors[row.id]) return 'bg-danger-soft/40';
+        return this.isSelected(row.id) ? 'bg-gold-50/60' : '';
+    },
+    chipClass(row, f) {
+        if (!this.ticked(row, f)) return 'border-dashed border-navy-200 bg-navy-50/60 text-muted-strong';
+        if (f.conf === 'low') return 'border-danger/50 bg-white ring-1 ring-danger/30';
+        return this.isSelected(row.id) ? 'border-navy-900 bg-white ring-1 ring-navy-900/20' : 'border-navy-200 bg-white';
+    },
+    /** Edits must make sense before anything is sent: an Arabic name in Arabic, a location as "lat, lng". */
+    validEdits(rows) {
+        let ok = true;
+        rows.forEach((r) => {
+            const e = this.edits[r.id] || {};
+            if (e.name_ar !== undefined && !ARABIC.test(e.name_ar)) {
+                this.errors[r.id] = this.t('not_arabic');
+                ok = false;
+            }
+            if (e.location !== undefined && !/^\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?\s*$/.test(e.location)) {
+                this.errors[r.id] = this.t('bad_location');
+                ok = false;
+            }
+        });
+        return ok;
+    },
+    payloadFor(action) {
+        const rows = this.cfg.rows.filter((r) => this.isSelected(r.id));
+        const picks = {};
+        const edits = {};
+        rows.forEach((r) => {
+            picks[r.id] = r.fields.filter((f) => this.ticked(r, f)).map((f) => f.key);
+            if (action === 'approve' && this.edits[r.id]) {
+                const e = {};
+                Object.keys(this.edits[r.id]).forEach((k) => picks[r.id].includes(k) && (e[k] = this.edits[r.id][k]));
+                if (Object.keys(e).length) edits[r.id] = e;
+            }
+        });
+        return { rows, picks, edits };
+    },
+    bulk(action) {
+        const { rows, picks, edits } = this.payloadFor(action);
+        if (action === 'approve' && !this.validEdits(rows)) return;
+        const total = this.count;
+        if (!total) return;
+        const kinds = this.cfg.kinds.map((k) => k.key).filter((k) => this.kindOn(k));
+        const target = this.allMatching
+            ? { mode: 'all', except: Object.keys(this.excluded).map(Number), kinds: kinds.length === this.cfg.kinds.length ? [] : kinds, confidence: this.confidence, edits }
+            : { mode: 'ids', ids: rows.map((r) => r.id), picks, edits };
+        const go = () => this.run(action, target, total);
+        if (this.allMatching || total > 25 || action === 'reject') {
+            const store = Alpine.store('confirm');
+            const key = this.allMatching ? (action === 'approve' ? 'confirm_approve_all' : 'confirm_reject_all') : (action === 'approve' ? 'confirm_approve' : 'confirm_reject');
+            store.ask(null, {
+                title: this.t('confirm_title'),
+                message: this.t(key).replace(':count', total.toLocaleString()).replace(':fields', this.fieldCount.toLocaleString()),
+                confirmLabel: action === 'approve' ? this.t('approve') : this.t('reject'),
+                tone: action === 'approve' ? 'neutral' : 'danger',
+            });
+            store.onAccept = go;
+        } else {
+            go();
+        }
+    },
+    async run(action, target, total) {
+        Object.assign(this, { busy: true, stopping: false, action, summary: null, editing: null, progress: { processed: 0, total } });
+        const ids = target.mode === 'ids' ? target.ids : null;
+        let cursor = 0;
+        let failures = 0;
+        const out = { listings: 0, fields: 0, failed: [], skipped: [] };
+        let fatal = null;
+        while (!this.stopping) {
+            try {
+                const r = await postJson(this.cfg.url, { action, ...target, cursor, ...this.cfg.filters });
+                failures = 0;
+                cursor = r.cursor;
+                out.listings += r.listings;
+                out.fields += r.fields;
+                this.progress.processed += r.processed;
+                if (this.progress.processed > this.progress.total) this.progress.total = this.progress.processed;
+                r.failed.forEach((f) => {
+                    out.failed.push({ ...f, label: this.cfg.labels[f.field] || f.field });
+                    this.errors[f.id] = `${this.cfg.labels[f.field] || f.field}: ${f.error}`;
+                });
+                r.skipped.forEach((s) => out.skipped.push(s));
+                const skippedIds = new Set(out.skipped.map((s) => s.id));
+                const failedKeys = new Set(out.failed.map((f) => `${f.id}:${f.field}`));
+                // On this page, the fields that went through leave their row; a row with nothing left is marked done.
+                // Fields that were not chosen (or failed) stay, so nothing is lost from view.
+                this.cfg.rows.forEach((row) => {
+                    if (this.done[row.id] || row.id > cursor || skippedIds.has(row.id) || !(ids ? ids.includes(row.id) : !this.excluded[row.id])) return;
+                    const taken = ids ? target.picks[row.id] || [] : row.fields.filter((f) => this.byRule(f)).map((f) => f.key);
+                    row.fields = row.fields.filter((f) => !taken.includes(f.key) || failedKeys.has(`${row.id}:${f.key}`));
+                    delete this.picks[row.id];
+                    if (action === 'approve' || !row.fields.length) delete this.edits[row.id];
+                    this.setSelected(row.id, false);
+                    if (!row.fields.length) this.done[row.id] = action === 'approve' ? this.t('approved') : this.t('rejected');
+                });
+                if (r.finished || r.processed === 0) break;
+            } catch (err) {
+                if (err.status === 422 || ++failures >= 4) {
+                    fatal = err.message || this.t('error');
+                    break;
+                }
+                await new Promise((resolve) => setTimeout(resolve, 1500 * failures));
+            }
+        }
+        this.busy = false;
+        if (this.allMatching) this.clear();
+        let text = this.t(action === 'approve' ? 'done_approve' : 'done_reject').replace(':fields', out.fields.toLocaleString()).replace(':count', out.listings.toLocaleString());
+        if (fatal) text = `${text} · ${fatal}`;
+        this.summary = { text, failed: out.failed, skipped: out.skipped };
+    },
+}));
+
 Alpine.start();
