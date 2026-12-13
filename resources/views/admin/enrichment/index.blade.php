@@ -124,6 +124,8 @@
         @endif
         @if($tab === 'names')
             @include('admin.enrichment.partials.names')
+        @elseif($tab === 'pending')
+            @include('admin.enrichment.partials.review')
         @elseif($items->isEmpty())
             <div class="p-5"><x-empty-state :icon="$tab === 'no_website' ? 'globe' : 'sparkles'" :title="__('enrichment.empty.'.$tab)" :text="__('enrichment.empty.'.$tab.'_text')" /></div>
         @elseif($tab === 'no_website')

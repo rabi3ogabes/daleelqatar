@@ -18,6 +18,7 @@ use App\Support\Enrichment\Enricher;
 use App\Support\Enrichment\GooglePlaces;
 use App\Support\Enrichment\NameReview;
 use App\Support\Enrichment\SuggestionApplier;
+use App\Support\Enrichment\SuggestionReview;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -45,7 +46,7 @@ class EnrichmentController extends Controller
 
     public function __construct(private readonly Enricher $enricher, private readonly AiWriter $ai) {}
 
-    public function index(Request $request, NameReview $names): View
+    public function index(Request $request, NameReview $names, SuggestionReview $review): View
     {
         $tab = in_array($request->query('tab'), self::TABS, true) ? $request->query('tab') : 'pending';
         $nameFilters = [
@@ -53,8 +54,19 @@ class EnrichmentController extends Controller
             'source' => in_array($request->query('source'), NameReview::SOURCES, true) ? $request->query('source') : null,
             'per_page' => in_array((int) $request->query('per_page'), self::NAME_PAGE_SIZES, true) ? (int) $request->query('per_page') : 50,
         ];
+        $reviewFilters = [
+            'q' => $nameFilters['q'],
+            'field' => in_array($request->query('field'), Enricher::FIELD_ORDER, true) ? $request->query('field') : null,
+            'source' => in_array($request->query('source'), SuggestionReview::SOURCES, true) ? $request->query('source') : null,
+            'per_page' => $nameFilters['per_page'],
+        ];
 
-        $items = $tab === 'names'
+        $items = $tab === 'pending'
+            ? $review->query($reviewFilters['q'], $reviewFilters['field'], $reviewFilters['source'])
+                ->with(['business' => fn ($q) => $q->select(['id', 'name_en', 'name_ar', 'slug', 'status', 'owner_id', 'category_id', 'municipality_id'])
+                    ->with(['category:id,name_ar,name_en', 'municipality:id,name_ar,name_en'])])
+                ->orderBy('id')->paginate($reviewFilters['per_page'])->withQueryString()
+            : ($tab === 'names'
             ? $names->query($nameFilters['q'], $nameFilters['source'])
                 ->with(['business' => fn ($q) => $q->select(['id', 'name_en', 'name_ar', 'slug', 'status', 'category_id', 'municipality_id'])
                     ->with(['category:id,name_ar,name_en', 'municipality:id,name_ar,name_en'])])
@@ -64,11 +76,12 @@ class EnrichmentController extends Controller
                 ->orderBy('name_en')->paginate(25)->withQueryString()
             : BusinessSuggestion::query()->whereIn('status', $tab === 'applied' ? ['applied', 'partial'] : [$tab])
                 ->with(['business:id,name_ar,name_en,slug,owner_id,status', 'reviewer:id,name'])
-                ->latest('id')->paginate(25)->withQueryString());
+                ->latest('id')->paginate(25)->withQueryString()));
 
         return view('admin.enrichment.index', [
             'tab' => $tab,
             'nameFilters' => $nameFilters,
+            'reviewFilters' => $reviewFilters,
             'namesPending' => $names->query()->count(),
             'items' => $items,
             'stats' => DataQuality::stats(true),
@@ -109,6 +122,51 @@ class EnrichmentController extends Controller
         );
 
         return response()->json($result + ['pending' => $names->query()->count()]);
+    }
+
+    /**
+     * Bulk review of waiting suggestions: the fields ticked on a page, or every matching
+     * suggestion for the chosen kinds of field. Called repeatedly by the page until finished.
+     */
+    public function review(Request $request, SuggestionReview $review): JsonResponse
+    {
+        $data = $request->validate([
+            'action' => ['required', Rule::in(['approve', 'reject'])],
+            'mode' => ['required', Rule::in(['ids', 'all'])],
+            'ids' => ['required_if:mode,ids', 'array', 'max:200'],
+            'ids.*' => ['integer'],
+            'except' => ['array', 'max:5000'],
+            'except.*' => ['integer'],
+            'kinds' => ['array', 'max:30'],
+            'kinds.*' => ['string', Rule::in(Enricher::FIELD_ORDER)],
+            'confidence' => ['nullable', Rule::in(['high', 'medium'])],
+            'picks' => ['array', 'max:200'],
+            'picks.*' => ['array', 'max:30'],
+            'picks.*.*' => ['string', Rule::in(Enricher::FIELD_ORDER)],
+            'edits' => ['array', 'max:200'],
+            'edits.*' => ['array', 'max:30'],
+            'edits.*.*' => ['nullable', 'string', 'max:5000'],
+            'cursor' => ['nullable', 'integer', 'min:0'],
+            'q' => ['nullable', 'string', 'max:80'],
+            'field' => ['nullable', Rule::in(Enricher::FIELD_ORDER)],
+            'source' => ['nullable', Rule::in(SuggestionReview::SOURCES)],
+        ]);
+        Deadline::start(self::DEADLINE_SECONDS);
+
+        $result = $review->run(
+            $data['action'],
+            $data['mode'] === 'ids' ? array_map('intval', $data['ids'] ?? []) : null,
+            array_map('intval', $data['except'] ?? []),
+            $data['kinds'] ?? [],
+            $data['confidence'] ?? 'high',
+            $data['picks'] ?? [],
+            $data['edits'] ?? [],
+            (int) ($data['cursor'] ?? 0),
+            $request->user(),
+            ['q' => $data['q'] ?? null, 'field' => $data['field'] ?? null, 'source' => $data['source'] ?? null],
+        );
+
+        return response()->json($result + ['pending' => $review->query()->count()]);
     }
 
     /** One step of a bulk run, called repeatedly by the page until nothing is left. */
