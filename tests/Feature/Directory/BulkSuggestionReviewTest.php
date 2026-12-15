@@ -54,6 +54,30 @@ class BulkSuggestionReviewTest extends TestCase
         $this->actingAs($admin)->get('/admin/enrichment?tab=pending')->assertOk()->assertSee(__('enrichment.bulk_review.kinds', [], 'ar'));
     }
 
+    public function test_arabic_names_are_reviewed_here_and_the_old_tab_link_still_works(): void
+    {
+        $named = $this->suggestion('Pearl Pharmacy', [
+            'name_ar' => $this->field('صيدلية اللؤلؤة', 'medium', 'ai'),
+            'phone' => $this->field('+974 4444 1234'),
+        ]);
+        $other = $this->suggestion('Blue Sky Trading', ['phone' => $this->field('+974 4444 5678')]);
+        $admin = $this->makeUser(Permissions::ADMIN);
+
+        $this->actingAs($admin)->get('/en/admin/enrichment?tab=names')->assertRedirect(route('admin.enrichment.index', ['tab' => 'pending', 'field' => 'name_ar']));
+        $this->actingAs($admin)->get('/en/admin/enrichment?tab=pending&field=name_ar')->assertOk()
+            ->assertSee('Pearl Pharmacy')->assertDontSee('Blue Sky Trading')->assertDontSee('tab=names');
+
+        // Suggested Arabic names (medium confidence from the AI), every match, names only.
+        $this->review(['action' => 'approve', 'mode' => 'all', 'kinds' => ['name_ar'], 'confidence' => 'medium', 'field' => 'name_ar'])
+            ->assertOk()->assertJson(['listings' => 1, 'fields' => 1, 'finished' => true]);
+
+        $this->assertSame('صيدلية اللؤلؤة', $named->business->fresh()->name_ar);
+        $this->assertNull($named->business->fresh()->phone, 'only the Arabic name was chosen');
+        $this->assertSame(['phone'], array_keys($named->fresh()->fields));
+        $this->assertSame('pending', $other->fresh()->status);
+        $this->postJson('/en/admin/enrichment/names', [])->assertNotFound();
+    }
+
     public function test_approving_ticked_fields_applies_them_and_keeps_the_rest_waiting(): void
     {
         $s = $this->suggestion('Blue Sky Trading', [

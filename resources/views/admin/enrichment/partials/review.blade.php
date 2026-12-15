@@ -82,14 +82,14 @@
             :options="collect(Enricher::FIELD_ORDER)->mapWithKeys(fn ($f) => [$f => __('enrichment.fields.'.$f)])->all()" />
         <x-form.select name="source" :label="__('enrichment.bulk_review.source')" :value="$reviewFilters['source']" :placeholder="__('common.all')"
             :options="collect(SuggestionReview::SOURCES)->mapWithKeys(fn ($s) => [$s => __('enrichment.sources.'.$s)])->all()" />
-        <x-form.select name="per_page" :label="__('enrichment.names.per_page')" :value="$reviewFilters['per_page']"
-            :options="collect(\App\Http\Controllers\Admin\EnrichmentController::NAME_PAGE_SIZES)->mapWithKeys(fn ($n) => [$n => $n])->all()" />
+        <x-form.select name="per_page" :label="__('enrichment.bulk_review.per_page')" :value="$reviewFilters['per_page']"
+            :options="collect(\App\Http\Controllers\Admin\EnrichmentController::PAGE_SIZES)->mapWithKeys(fn ($n) => [$n => $n])->all()" />
         <button class="btn btn-primary" data-no-busy><x-icon name="filter" class="size-4" />{{ __('common.apply') }}</button>
         @if($reviewFilters['q'] || $reviewFilters['field'] || $reviewFilters['source'])<a href="{{ route('admin.enrichment.index', ['tab' => 'pending']) }}" class="btn btn-ghost">{{ __('common.reset') }}</a>@endif
     </form>
 
     @if($items->isEmpty())
-        <div class="p-5"><x-empty-state icon="sparkles" :title="__('enrichment.empty.pending')" :text="$reviewFilters['q'] || $reviewFilters['field'] || $reviewFilters['source'] ? __('enrichment.names.no_match') : __('enrichment.empty.pending_text')" /></div>
+        <div class="p-5"><x-empty-state icon="sparkles" :title="__('enrichment.empty.pending')" :text="$reviewFilters['q'] || $reviewFilters['field'] || $reviewFilters['source'] ? __('enrichment.bulk_review.no_match') : __('enrichment.empty.pending_text')" /></div>
     @else
         {{-- What a bulk action takes --}}
         <div class="space-y-3 border-b border-navy-50 bg-navy-50/40 px-4 py-3">
@@ -123,12 +123,12 @@
         <div class="border-b border-gold-200 bg-gold-50/70 px-4 py-2.5 text-sm text-navy-900" x-show="allMatching" x-cloak>
             <span class="font-semibold" x-text="t('all_selected').replace(':count', count.toLocaleString())"></span>
             <span class="text-xs text-muted-strong" x-text="t('all_rule')"></span>
-            <button type="button" class="ms-1 font-semibold text-gold-800 underline-offset-2 hover:underline" @click="clear()">{{ __('enrichment.names.clear') }}</button>
+            <button type="button" class="ms-1 font-semibold text-gold-800 underline-offset-2 hover:underline" @click="clear()">{{ __('enrichment.bulk_review.clear') }}</button>
         </div>
 
         <ul class="divide-y divide-navy-50">
             <li class="flex items-center gap-3 bg-white px-4 py-2 text-xs font-semibold text-muted-strong">
-                <input type="checkbox" class="checkbox" :checked="pageAll" x-effect="$el.indeterminate = pageSome && !pageAll" @change="togglePage($event.target.checked)" :disabled="busy" aria-label="{{ __('enrichment.names.select_page') }}">
+                <input type="checkbox" class="checkbox" :checked="pageAll" x-effect="$el.indeterminate = pageSome && !pageAll" @change="togglePage($event.target.checked)" :disabled="busy" aria-label="{{ __('enrichment.bulk_review.select_page') }}">
                 <span>{{ __('enrichment.bulk_review.select_page_hint') }}</span>
             </li>
             <template x-for="(row, index) in cfg.rows" :key="row.id">
@@ -189,7 +189,7 @@
         {{-- Floating action bar --}}
         <div class="fixed inset-x-0 bottom-4 z-40 flex justify-center px-4" x-show="count > 0 || busy || summary" x-cloak
             x-transition:enter="transition ease-out duration-200" x-transition:enter-start="translate-y-4 opacity-0" x-transition:enter-end="translate-y-0 opacity-100">
-            <div class="max-h-[60vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-navy-900 p-3 text-white shadow-2xl ring-1 ring-gold-400/30 sm:p-4" role="region" aria-label="{{ __('enrichment.names.bar_label') }}" aria-live="polite">
+            <div class="max-h-[60vh] w-full max-w-3xl overflow-y-auto rounded-2xl bg-navy-900 p-3 text-white shadow-2xl ring-1 ring-gold-400/30 sm:p-4" role="region" aria-label="{{ __('enrichment.bulk_review.bar_label') }}" aria-live="polite">
                 <template x-if="busy">
                     <div>
                         <div class="flex items-center justify-between gap-3 text-sm">
@@ -232,12 +232,12 @@
                             <span>
                                 <span class="font-semibold" x-text="allMatching ? t('selected_all').replace(':count', count.toLocaleString()) : t('selected').replace(':fields', fieldCount).replace(':count', count)"></span>
                                 <span class="text-xs text-gold-300" x-show="blockedCount > 0" x-text="t('blocked_note').replace(':count', blockedCount)"></span>
-                                <button type="button" class="ms-2 text-xs text-white/60 hover:text-white" @click="clear()">{{ __('enrichment.names.clear') }}</button>
+                                <button type="button" class="ms-2 text-xs text-white/60 hover:text-white" @click="clear()">{{ __('enrichment.bulk_review.clear') }}</button>
                             </span>
                         </div>
                         <div class="flex gap-2">
-                            <button type="button" class="btn btn-sm border border-white/20 !text-white hover:bg-white/10" @click="bulk('reject')" :disabled="!allMatching && fieldCount === 0"><x-icon name="x" class="size-4" />{{ __('enrichment.names.reject') }}</button>
-                            <button type="button" class="btn btn-gold btn-sm" @click="bulk('approve')" :disabled="!allMatching && fieldCount === 0"><x-icon name="check" class="size-4" />{{ __('enrichment.names.approve') }}</button>
+                            <button type="button" class="btn btn-sm border border-white/20 !text-white hover:bg-white/10" @click="bulk('reject')" :disabled="!allMatching && fieldCount === 0"><x-icon name="x" class="size-4" />{{ __('enrichment.bulk_review.reject') }}</button>
+                            <button type="button" class="btn btn-gold btn-sm" @click="bulk('approve')" :disabled="!allMatching && fieldCount === 0"><x-icon name="check" class="size-4" />{{ __('enrichment.bulk_review.approve') }}</button>
                         </div>
                     </div>
                 </template>
