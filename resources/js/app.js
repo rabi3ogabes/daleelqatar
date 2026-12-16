@@ -1645,6 +1645,19 @@ Alpine.data('suggestionReview', (cfg) => ({
         if (!on && this.allMatching) this.clear();
         this.summary = null;
     },
+    /** Tick (or untick) every field of every listing on this page, whatever its confidence, and select (or clear) the rows. */
+    tickAll(on) {
+        if (this.allMatching) this.clear();
+        this.openRows.forEach((r) => {
+            this.picks[r.id] = Object.fromEntries(r.fields.map((f) => [f.key, on]));
+            this.setSelected(r.id, on);
+        });
+        this.summary = null;
+    },
+    /** Ticked low-confidence fields in the selection: worth a second look before approving. */
+    get lowCount() {
+        return this.cfg.rows.filter((r) => this.isSelected(r.id)).reduce((n, r) => n + r.fields.filter((f) => f.conf === 'low' && this.ticked(r, f)).length, 0);
+    },
     selectAllMatching() {
         this.allMatching = true;
         this.excluded = {};
