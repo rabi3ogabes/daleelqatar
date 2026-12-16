@@ -129,7 +129,9 @@
         <ul class="divide-y divide-navy-50">
             <li class="flex items-center gap-3 bg-white px-4 py-2 text-xs font-semibold text-muted-strong">
                 <input type="checkbox" class="checkbox" :checked="pageAll" x-effect="$el.indeterminate = pageSome && !pageAll" @change="togglePage($event.target.checked)" :disabled="busy" aria-label="{{ __('enrichment.bulk_review.select_page') }}">
-                <span>{{ __('enrichment.bulk_review.select_page_hint') }}</span>
+                <span class="flex-1">{{ __('enrichment.bulk_review.select_page_hint') }}</span>
+                <button type="button" class="btn btn-sm btn-outline" @click="tickAll(true)" :disabled="busy"><x-icon name="circle-check" class="size-4" />{{ __('enrichment.bulk_review.tick_all') }}</button>
+                <button type="button" class="btn btn-sm btn-ghost" x-show="pageSome" x-cloak @click="tickAll(false)" :disabled="busy">{{ __('enrichment.bulk_review.untick_all') }}</button>
             </li>
             <template x-for="(row, index) in cfg.rows" :key="row.id">
                 <li class="px-4 py-3 transition" :class="rowClass(row)">
@@ -232,6 +234,7 @@
                             <span>
                                 <span class="font-semibold" x-text="allMatching ? t('selected_all').replace(':count', count.toLocaleString()) : t('selected').replace(':fields', fieldCount).replace(':count', count)"></span>
                                 <span class="text-xs text-gold-300" x-show="blockedCount > 0" x-text="t('blocked_note').replace(':count', blockedCount)"></span>
+                                <span class="block text-xs font-semibold text-danger-soft" x-show="!allMatching && lowCount > 0" x-text="t('low_note').replace(':count', lowCount)"></span>
                                 <button type="button" class="ms-2 text-xs text-white/60 hover:text-white" @click="clear()">{{ __('enrichment.bulk_review.clear') }}</button>
                             </span>
                         </div>

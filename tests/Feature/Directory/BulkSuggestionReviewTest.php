@@ -78,6 +78,27 @@ class BulkSuggestionReviewTest extends TestCase
         $this->postJson('/en/admin/enrichment/names', [])->assertNotFound();
     }
 
+    public function test_every_field_ticked_on_the_page_is_approved_whatever_its_confidence(): void
+    {
+        $a = $this->suggestion('Karak House', [
+            'phone' => $this->field('+974 4444 2002', 'low'),
+            'whatsapp' => $this->field('+974 5550 2002', 'low', 'inferred'),
+            'location' => $this->field(['lat' => 25.1801, 'lng' => 51.6102]),
+        ]);
+        $b = $this->suggestion('Golden Fork', ['website' => $this->field('https://goldenfork.qa', 'medium', 'website')]);
+
+        // "Tick every field on this page" sends each row with all its fields picked.
+        $this->review(['action' => 'approve', 'mode' => 'ids', 'ids' => [$a->id, $b->id], 'picks' => [$a->id => ['phone', 'whatsapp', 'location'], $b->id => ['website']]])
+            ->assertOk()->assertJson(['listings' => 2, 'fields' => 4, 'failed' => [], 'skipped' => []]);
+
+        $this->assertSame('+974 4444 2002', $a->business->fresh()->phone);
+        $this->assertSame('+974 5550 2002', $a->business->fresh()->whatsapp);
+        $this->assertEquals(25.1801, (float) $a->business->fresh()->latitude);
+        $this->assertSame('https://goldenfork.qa', $b->business->fresh()->website);
+        $this->assertSame('applied', $a->fresh()->status);
+        $this->assertSame('applied', $b->fresh()->status);
+    }
+
     public function test_approving_ticked_fields_applies_them_and_keeps_the_rest_waiting(): void
     {
         $s = $this->suggestion('Blue Sky Trading', [
